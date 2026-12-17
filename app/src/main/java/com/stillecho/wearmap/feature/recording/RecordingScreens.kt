@@ -1,11 +1,21 @@
 package com.stillecho.wearmap.feature.recording
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,6 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,40 +34,48 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.wear.compose.foundation.LocalScreenIsActive
-import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
+import androidx.wear.compose.foundation.LocalScreenIsActive
 import androidx.wear.compose.material3.Text
 import com.stillecho.wearmap.domain.model.ActivityType
 import com.stillecho.wearmap.domain.model.JourneySession
 import com.stillecho.wearmap.domain.model.MapCameraState
+import com.stillecho.wearmap.domain.model.MapOrientation
 import com.stillecho.wearmap.domain.model.RecordingPhase
-import com.stillecho.wearmap.ui.components.GpsBadge
 import com.stillecho.wearmap.ui.components.PageHeading
 import com.stillecho.wearmap.ui.components.PrimaryPill
+import com.stillecho.wearmap.ui.components.PulsingStatusDot
 import com.stillecho.wearmap.ui.components.RotaryScalingColumn
-import com.stillecho.wearmap.ui.components.ScaledListItem
 import com.stillecho.wearmap.ui.components.SecondaryPill
 import com.stillecho.wearmap.ui.components.SimulatedMap
 import com.stillecho.wearmap.ui.components.WearCard
+import com.stillecho.wearmap.ui.components.WearGlyph
+import com.stillecho.wearmap.ui.components.WearIconType
 import com.stillecho.wearmap.ui.components.formatDistance
 import com.stillecho.wearmap.ui.components.formatDuration
 import com.stillecho.wearmap.ui.components.formatPace
 import com.stillecho.wearmap.ui.components.rememberMapRotaryHandler
+import com.stillecho.wearmap.ui.map.MapActionCircle
+import com.stillecho.wearmap.ui.map.MapControls
+import com.stillecho.wearmap.ui.theme.TabularNumeralStyle
 import com.stillecho.wearmap.ui.theme.WearMapColors
+import com.stillecho.wearmap.ui.theme.wearAuraBackground
 
 @Composable
 fun ActivityTypeScreen(
@@ -65,18 +84,18 @@ fun ActivityTypeScreen(
 ) {
     val activities = ActivityType.entries
     RotaryScalingColumn(
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(
-            start = 18.dp, end = 18.dp, top = 26.dp, bottom = 45.dp,
-        ),
+        modifier = Modifier.wearAuraBackground(WearMapColors.Record, 0.20f),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 46.dp),
     ) {
-        item(key = "heading") { PageHeading("开始记录", "选择活动类型") }
+        item(key = "heading") { PageHeading("开始记录", "选择你的运动方式") }
         itemsIndexed(activities, key = { _, activity -> activity.name }) { _, activity ->
             WearCard(
                 title = activity.label,
                 subtitle = activity.description(),
-                symbol = activity.symbol(),
-                accent = if (activity == defaultActivity) WearMapColors.Brand else Color.White,
-                trailing = if (activity == defaultActivity) "默认" else "›",
+                icon = activity.wearIcon(),
+                accent = activity.accentColor(),
+                trailing = if (activity == defaultActivity) "默认" else null,
+                showChevron = activity != defaultActivity,
                 onClick = { onSelect(activity) },
             )
         }
@@ -100,10 +119,27 @@ fun RecordingDashboardScreen(
     LaunchedEffect(screenActive) { if (screenActive) focusRequester.requestFocus() }
     BackHandler(showMoreData) { showMoreData = false }
 
+    val statusColor = if (paused) WearMapColors.Paused else WearMapColors.Record
+    val ringAlpha = if (!paused) {
+        val transition = rememberInfiniteTransition(label = "rec-ring")
+        val a by transition.animateFloat(
+            initialValue = 0.28f,
+            targetValue = 0.72f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1600, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "ring-alpha",
+        )
+        a
+    } else {
+        0.55f
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(WearMapColors.Background)
+            .wearAuraBackground(accent = statusColor, intensity = 0.22f)
             .onRotaryScrollEvent { event ->
                 rotaryPixels[0] += event.verticalScrollPixels
                 if (kotlin.math.abs(rotaryPixels[0]) >= 48f) {
@@ -113,67 +149,134 @@ fun RecordingDashboardScreen(
                 true
             }
             .focusRequester(focusRequester)
-            .focusable()
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .focusable(),
     ) {
+        // Signature watch-face perimeter breathing ring.
+        Canvas(Modifier.fillMaxSize()) {
+            val stroke = 3.dp.toPx()
+            val inset = 3.dp.toPx()
+            drawArc(
+                color = statusColor.copy(alpha = ringAlpha),
+                startAngle = -90f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = Offset(inset, inset),
+                size = Size(size.width - inset * 2, size.height - inset * 2),
+                style = Stroke(stroke, cap = StrokeCap.Round),
+            )
+        }
+
+        // Top live status pill.
         Row(
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 12.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(statusColor.copy(alpha = 0.14f))
+                .border(0.75.dp, statusColor.copy(alpha = 0.34f), RoundedCornerShape(14.dp))
+                .padding(horizontal = 9.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(if (paused) WearMapColors.Paused else WearMapColors.Brand),
-            )
-            Spacer(Modifier.size(5.dp))
+            PulsingStatusDot(color = statusColor, active = !paused, size = 6.dp)
+            Spacer(Modifier.width(4.dp))
             Text(
                 if (paused) "已暂停" else "记录中 · ${recording.activityType.label}",
-                color = if (paused) WearMapColors.Paused else WearMapColors.Brand,
-                fontSize = 9.sp,
+                color = statusColor,
+                fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
             )
         }
 
-        // State updates every second; avoid overlapping AnimatedContent layers on the small round display.
-        Box(Modifier.align(Alignment.Center).offset(y = (-18).dp), contentAlignment = Alignment.Center) {
+        // Center watch-face metrics (tappable or rotatable for secondary telemetry).
+        Box(
+            Modifier
+                .align(Alignment.Center)
+                .offset(y = (-12).dp),
+            contentAlignment = Alignment.Center,
+        ) {
             if (showMoreData) {
                 Box(Modifier.clickable { showMoreData = false }) {
-                    RecordingMoreMetrics(session, showPaceInsteadOfSpeed)
+                    RecordingMoreMetrics(session, showPaceInsteadOfSpeed, statusColor)
                 }
             } else {
                 Column(
-                    Modifier.fillMaxWidth(0.88f).clickable { showMoreData = true },
+                    Modifier
+                        .fillMaxWidth(0.84f)
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { showMoreData = true }
+                        .padding(vertical = 2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Text(formatDistance(recording.distanceMeters), color = Color.White,
-                        fontSize = 28.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                    Text("记录距离", color = WearMapColors.TextMuted, fontSize = 10.sp)
-                    Text(formatDuration(recording.durationSeconds), color = WearMapColors.Brand,
-                        fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     Text(
-                        when {
-                            paused -> "已暂停 · 点按查看详情"
-                            !session.location.isFresh() -> "等待定位 · 暂停累计距离"
+                        text = formatDistance(recording.distanceMeters),
+                        color = Color.White,
+                        fontSize = 29.sp,
+                        fontWeight = FontWeight.Bold,
+                        style = TabularNumeralStyle,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = formatDuration(recording.durationSeconds),
+                        color = statusColor,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        style = TabularNumeralStyle,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = when {
+                            paused -> "点按查看统计"
+                            !session.location.isFresh() -> "等待定位中…"
                             showPaceInsteadOfSpeed -> formatPace(recording.currentSpeedKmh)
                             else -> "%.1f km/h".format(recording.currentSpeedKmh)
                         },
-                        color = WearMapColors.TextSecondary, fontSize = 10.sp, textAlign = TextAlign.Center,
+                        color = WearMapColors.TextSecondary,
+                        fontSize = 10.5.sp,
+                        style = TabularNumeralStyle,
+                        textAlign = TextAlign.Center,
                         maxLines = 1,
                     )
+                    // Subtle 2-dot page indicator.
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(top = 2.dp),
+                    ) {
+                        Box(Modifier.size(width = 10.dp, height = 3.5.dp).clip(CircleShape).background(statusColor))
+                        Box(Modifier.size(width = 4.dp, height = 3.5.dp).clip(CircleShape).background(WearMapColors.TextMuted.copy(alpha = 0.5f)))
+                    }
                 }
             }
         }
 
-        // Ending a recording opens the existing save/discard confirmation; never discards directly.
+        // Bottom balanced 3-control dock cleanly inside the circular bezel.
         Row(
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(0.80f).padding(bottom = 29.dp),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth(0.78f)
+                .padding(bottom = 26.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            SecondaryPill("地图", onOpenMap, Modifier.weight(1f), WearMapColors.Brand)
-            PrimaryPill(if (paused) "继续" else "暂停", onPauseResume, Modifier.weight(1f))
-            SecondaryPill("结束", onFinish, Modifier.weight(1f), WearMapColors.Danger)
+            SecondaryPill(
+                text = "地图",
+                onClick = onOpenMap,
+                modifier = Modifier.weight(0.92f).height(40.dp),
+                accent = WearMapColors.Brand,
+            )
+            PrimaryPill(
+                text = if (paused) "继续" else "暂停",
+                onClick = onPauseResume,
+                modifier = Modifier.weight(1.16f).height(42.dp),
+                accent = if (paused) WearMapColors.Record else WearMapColors.Paused,
+                onAccent = Color.Black,
+            )
+            SecondaryPill(
+                text = "结束",
+                onClick = onFinish,
+                modifier = Modifier.weight(0.92f).height(40.dp),
+                accent = WearMapColors.Danger,
+            )
         }
     }
 }
@@ -182,38 +285,47 @@ fun RecordingDashboardScreen(
 private fun RecordingMoreMetrics(
     session: JourneySession,
     showPaceInsteadOfSpeed: Boolean,
+    accent: Color,
 ) {
     val recording = session.recording
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("更多数据", color = WearMapColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(4.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(13.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             RecordingMetric(
                 if (showPaceInsteadOfSpeed) formatPace(recording.averageSpeedKmh) else "%.1f km/h".format(recording.averageSpeedKmh),
                 if (showPaceInsteadOfSpeed) "平均配速" else "平均速度",
+                accent,
             )
-            RecordingMetric("%.1f km/h".format(recording.maxSpeedKmh), "最高速度")
-        }
-        Spacer(Modifier.height(5.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(17.dp)) {
-            RecordingMetric("+%.0f m".format(recording.elevationGainMeters), "累计爬升")
-            RecordingMetric(if (session.location.accuracyMeters.isFinite()) "±%.0f m".format(session.location.accuracyMeters) else "-- m", "GPS 精度")
+            RecordingMetric("%.1f km/h".format(recording.maxSpeedKmh), "最高速度", Color.White)
         }
         Spacer(Modifier.height(6.dp))
-        Text(
-            "${recording.markerCount} 个标记 · 点按返回",
-            color = WearMapColors.TextMuted,
-            fontSize = 9.sp,
-            maxLines = 1,
-        )
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            RecordingMetric("+%.0f m".format(recording.elevationGainMeters), "累计爬升", WearMapColors.Brand)
+            RecordingMetric(
+                if (session.location.accuracyMeters.isFinite()) "±%.0f m".format(session.location.accuracyMeters) else "-- m",
+                "GPS 精度",
+                WearMapColors.TextSecondary,
+            )
+        }
+        Spacer(Modifier.height(5.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(Modifier.size(width = 4.dp, height = 3.5.dp).clip(CircleShape).background(WearMapColors.TextMuted.copy(alpha = 0.5f)))
+            Box(Modifier.size(width = 10.dp, height = 3.5.dp).clip(CircleShape).background(accent))
+        }
     }
 }
 
 @Composable
-private fun RecordingMetric(value: String, label: String) {
+private fun RecordingMetric(value: String, label: String, valueColor: Color) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value, color = WearMapColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        Text(label, color = WearMapColors.TextMuted, fontSize = 9.sp)
+        Text(
+            value,
+            color = valueColor,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Bold,
+            style = TabularNumeralStyle,
+            maxLines = 1,
+        )
+        Text(label, color = WearMapColors.TextMuted, fontSize = 9.5.sp)
     }
 }
 
@@ -231,7 +343,10 @@ fun TrackMapScreen(
     val focusRequester = remember { FocusRequester() }
     val rotaryZoomHandler = rememberMapRotaryHandler(onZoom)
     val screenActive = LocalScreenIsActive.current
+    val paused = session.recording.phase == RecordingPhase.Paused
+    val statusColor = if (paused) WearMapColors.Paused else WearMapColors.Record
     LaunchedEffect(screenActive) { if (screenActive) focusRequester.requestFocus() }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -253,77 +368,82 @@ fun TrackMapScreen(
                 routeProgress = session.recordingMapRouteProgress(),
                 followUser = session.map.cameraMode == MapCameraState.FollowNavigation,
                 bearingDegrees = session.location.bearingDegrees,
-                headingUp = session.map.orientation == com.stillecho.wearmap.domain.model.MapOrientation.HeadingUp,
+                headingUp = session.map.orientation == MapOrientation.HeadingUp,
                 userAnchorYFraction = 0.58f,
             )
         } else {
             Box(Modifier.fillMaxSize().background(WearMapColors.Background))
         }
-        com.stillecho.wearmap.ui.map.MapControls(onClose = onBack) {
+        MapControls(onClose = onBack) {
             Column(
-                modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(0.70f).padding(top = 5.dp)
-                    .clip(RoundedCornerShape(21.dp)).background(Color(0xEA13242B))
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth(0.70f)
+                    .padding(top = 5.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(WearMapColors.SurfaceGlass)
+                    .border(0.85.dp, statusColor.copy(alpha = 0.42f), RoundedCornerShape(20.dp))
                     .padding(horizontal = 10.dp, vertical = 5.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
             ) {
-                Text(
-                    if (session.recording.phase == RecordingPhase.Paused) "Ⅱ  记录已暂停" else "● 轨迹记录中",
-                    color = if (session.recording.phase == RecordingPhase.Paused) WearMapColors.Paused else WearMapColors.Brand,
-                    fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    PulsingStatusDot(color = statusColor, active = !paused, size = 5.dp)
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        if (paused) "已暂停" else "轨迹记录中",
+                        color = statusColor,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
                 Text(
                     "${formatDistance(session.recording.distanceMeters)} · ${formatDuration(session.recording.durationSeconds)}",
-                    color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    style = TabularNumeralStyle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
-            TrackMapTool(
-                symbol = "+",
-                modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp),
+            MapActionCircle(
+                icon = WearIconType.Plus,
+                tint = WearMapColors.Record,
+                label = "添加轨迹标记",
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 8.dp),
                 onClick = onAddMarker,
             )
-            TrackMapTool(
-                symbol = if (session.map.cameraMode == MapCameraState.FollowNavigation) "↥" else "◎",
-                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp),
+            MapActionCircle(
+                icon = if (session.map.cameraMode == MapCameraState.FollowNavigation) WearIconType.Compass else WearIconType.Locate,
+                tint = WearMapColors.Brand,
+                label = "轨迹定位与方向",
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 8.dp),
                 onClick = onLocationTool,
             )
 
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .fillMaxWidth(0.58f)
-                    .padding(bottom = 15.dp),
+                    .fillMaxWidth(0.62f)
+                    .padding(bottom = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
-                SecondaryPill("数据", onHideMap, Modifier.weight(1f), WearMapColors.Brand)
+                SecondaryPill("数据", onHideMap, Modifier.weight(1f).height(40.dp), WearMapColors.Brand)
                 PrimaryPill(
-                    if (session.recording.phase == RecordingPhase.Paused) "继续" else "暂停",
-                    onPauseResume,
-                    Modifier.weight(1f),
+                    text = if (paused) "继续" else "暂停",
+                    onClick = onPauseResume,
+                    modifier = Modifier.weight(1f).height(40.dp),
+                    accent = if (paused) WearMapColors.Record else WearMapColors.Paused,
+                    onAccent = Color.Black,
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun TrackMapTool(
-    symbol: String,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier = modifier
-            .size(40.dp)
-            .semantics { contentDescription = if (symbol == "+") "添加轨迹标记" else "轨迹定位与方向" }
-            .clip(CircleShape)
-            .background(Color(0xE8111412))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(symbol, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -340,9 +460,8 @@ fun SaveTrackScreen(
         if (!isSaving) confirmDiscard = false
     }
     RotaryScalingColumn(
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(
-            start = 20.dp, end = 20.dp, top = 25.dp, bottom = 45.dp,
-        ),
+        modifier = Modifier.wearAuraBackground(if (confirmDiscard) WearMapColors.Danger else WearMapColors.Record, 0.20f),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 24.dp, bottom = 46.dp),
         active = !isSaving,
     ) {
         item(key = "title") {
@@ -352,30 +471,61 @@ fun SaveTrackScreen(
             )
         }
         item(key = "summary") {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
-                .background(WearMapColors.Surface).padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(formatDistance(session.recording.distanceMeters), color = Color.White,
-                    fontSize = 23.sp, fontWeight = FontWeight.Bold)
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(WearMapColors.Surface)
+                    .border(0.75.dp, WearMapColors.SurfaceBorder, RoundedCornerShape(22.dp))
+                    .padding(horizontal = 12.dp, vertical = 11.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    formatDistance(session.recording.distanceMeters),
+                    color = WearMapColors.Record,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    style = TabularNumeralStyle,
+                )
+                Spacer(Modifier.height(2.dp))
                 Text(
                     "${formatDuration(session.recording.durationSeconds)} · 平均 %.1f km/h".format(session.recording.averageSpeedKmh),
-                    color = WearMapColors.TextSecondary, fontSize = 10.sp,
+                    color = WearMapColors.TextSecondary,
+                    fontSize = 10.5.sp,
+                    style = TabularNumeralStyle,
                     textAlign = TextAlign.Center,
                 )
             }
         }
         if (!confirmDiscard) {
             item(key = "save") {
-                PrimaryPill(if (isSaving) "正在保存…" else "保存并结束", onSave,
-                    Modifier.fillMaxWidth(), enabled = !isSaving)
+                PrimaryPill(
+                    text = if (isSaving) "正在保存…" else "保存并结束",
+                    onClick = onSave,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !isSaving,
+                    accent = WearMapColors.Record,
+                    onAccent = WearMapColors.OnRecord,
+                    icon = WearIconType.Check,
+                )
             }
             item(key = "continue") {
-                SecondaryPill("继续记录", onContinue, Modifier.fillMaxWidth(),
-                    WearMapColors.Brand, enabled = !isSaving)
+                SecondaryPill(
+                    text = "继续记录",
+                    onClick = onContinue,
+                    modifier = Modifier.fillMaxWidth(),
+                    accent = WearMapColors.Brand,
+                    enabled = !isSaving,
+                )
             }
             item(key = "discard") {
-                SecondaryPill("放弃轨迹", { confirmDiscard = true }, Modifier.fillMaxWidth(),
-                    WearMapColors.Danger, enabled = !isSaving)
+                SecondaryPill(
+                    text = "放弃轨迹",
+                    onClick = { confirmDiscard = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    accent = WearMapColors.Danger,
+                    enabled = !isSaving,
+                )
             }
         } else {
             item(key = "confirm") {
@@ -387,39 +537,98 @@ fun SaveTrackScreen(
         }
     }
 }
+
 @Composable
 fun TrackCompleteScreen(
     session: JourneySession,
     onHome: () -> Unit,
     onDetails: () -> Unit,
 ) {
-    RotaryScalingColumn {
-        item {
+    val pulseTransition = rememberInfiniteTransition(label = "complete-pulse")
+    val haloScale by pulseTransition.animateFloat(
+        initialValue = 0.90f,
+        targetValue = 1.24f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "complete-halo",
+    )
+
+    RotaryScalingColumn(
+        modifier = Modifier.wearAuraBackground(WearMapColors.Record, 0.26f),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 22.dp, bottom = 46.dp),
+    ) {
+        item(key = "hero") {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("✓", color = WearMapColors.Brand, fontSize = 48.sp, fontWeight = FontWeight.Bold)
+                Box(modifier = Modifier.size(62.dp), contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier
+                            .size(50.dp)
+                            .scale(haloScale)
+                            .clip(CircleShape)
+                            .background(WearMapColors.Record.copy(alpha = 0.18f)),
+                    )
+                    Box(
+                        Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(WearMapColors.Record),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        WearGlyph(icon = WearIconType.Check, tint = WearMapColors.OnRecord, size = 22.dp)
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
                 PageHeading("轨迹已保存", session.recording.activityType.label)
             }
         }
-        item {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
-                .background(WearMapColors.Surface).padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(formatDistance(session.recording.distanceMeters), color = WearMapColors.Brand,
-                    fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text("${formatDuration(session.recording.durationSeconds)} · 平均 %.1f km/h".format(session.recording.averageSpeedKmh),
-                    color = WearMapColors.TextSecondary, fontSize = 10.sp)
+        item(key = "summary") {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(WearMapColors.Surface)
+                    .border(0.75.dp, WearMapColors.Record.copy(alpha = 0.30f), RoundedCornerShape(22.dp))
+                    .padding(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    formatDistance(session.recording.distanceMeters),
+                    color = WearMapColors.Record,
+                    fontSize = 23.sp,
+                    fontWeight = FontWeight.Bold,
+                    style = TabularNumeralStyle,
+                )
+                Text(
+                    "${formatDuration(session.recording.durationSeconds)} · 平均 %.1f km/h".format(session.recording.averageSpeedKmh),
+                    color = WearMapColors.TextSecondary,
+                    fontSize = 10.5.sp,
+                    style = TabularNumeralStyle,
+                )
             }
         }
-        item { PrimaryPill("查看轨迹详情", onDetails, Modifier.fillMaxWidth()) }
-        item { SecondaryPill("返回首页", onHome, Modifier.fillMaxWidth()) }
+        item(key = "details") {
+            PrimaryPill("查看轨迹详情", onDetails, Modifier.fillMaxWidth(), accent = WearMapColors.Record, onAccent = WearMapColors.OnRecord)
+        }
+        item(key = "home") { SecondaryPill("返回首页", onHome, Modifier.fillMaxWidth()) }
     }
 }
 
-private fun ActivityType.symbol(): String = when (this) {
-    ActivityType.Walking -> "步"
-    ActivityType.Running -> "跑"
-    ActivityType.Cycling -> "骑"
-    ActivityType.Hiking -> "山"
-    ActivityType.Other -> "●"
+internal fun ActivityType.wearIcon(): WearIconType = when (this) {
+    ActivityType.Walking -> WearIconType.Walk
+    ActivityType.Running -> WearIconType.Run
+    ActivityType.Cycling -> WearIconType.Bike
+    ActivityType.Hiking -> WearIconType.Hike
+    ActivityType.Other -> WearIconType.Sparkle
+}
+
+internal fun ActivityType.accentColor(): Color = when (this) {
+    ActivityType.Walking -> WearMapColors.Record
+    ActivityType.Running -> WearMapColors.CategoryFood
+    ActivityType.Cycling -> WearMapColors.Navigation
+    ActivityType.Hiking -> WearMapColors.Warning
+    ActivityType.Other -> WearMapColors.Brand
 }
 
 private fun ActivityType.description(): String = when (this) {
